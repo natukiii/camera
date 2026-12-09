@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="無音カメラ">
+<meta name="theme-color" content="#000000">
+<title>無音カメラ</title>
+<link rel="apple-touch-icon" id="touchIcon" href="">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
+html,body{margin:0;height:100%;background:#000;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic",sans-serif;overflow:hidden}
+#wrap{position:fixed;inset:0;display:flex;flex-direction:column}
+#top{display:flex;justify-content:space-between;align-items:center;padding:calc(env(safe-area-inset-top) + 8px) 14px 8px;gap:8px}
+.pill{background:#222;border:0;color:#fff;border-radius:18px;padding:8px 12px;font-size:14px;font-weight:600}
+.pill.on{background:#ffd54f;color:#000}
+#stage{position:relative;flex:1;overflow:hidden;background:#000}
+video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+video.mirror{transform:scaleX(-1)}
+#grid{position:absolute;inset:0;pointer-events:none;display:none;
+  background-image:linear-gradient(to right,transparent calc(33.33% - 1px),#fff6 calc(33.33% - 1px),#fff6 33.33%,transparent 33.33%,transparent calc(66.66% - 1px),#fff6 calc(66.66% - 1px),#fff6 66.66%,transparent 66.66%),
+  linear-gradient(to bottom,transparent calc(33.33% - 1px),#fff6 calc(33.33% - 1px),#fff6 33.33%,transparent 33.33%,transparent calc(66.66% - 1px),#fff6 calc(66.66% - 1px),#fff6 66.66%,transparent 66.66%)}
+#grid.on{display:block}
+#flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s}
+#count{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:140px;font-weight:800;text-shadow:0 4px 20px #000a;pointer-events:none}
+#msg{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:24px}
+#msg.on{display:flex}
+#bottom{display:flex;align-items:center;justify-content:space-between;padding:14px 26px calc(18px + env(safe-area-inset-bottom))}
+#thumb{width:56px;height:56px;border-radius:10px;background:#222 center/cover no-repeat;border:2px solid #444;position:relative}
+#thumb span{position:absolute;top:-8px;right:-8px;background:#e53935;border-radius:10px;font-size:11px;padding:1px 6px;display:none}
+#shutter{width:78px;height:78px;border-radius:50%;background:#fff;border:5px solid #000;box-shadow:0 0 0 4px #fff}
+#shutter:active{transform:scale(.93)}
+#flip{width:56px;height:56px;border-radius:50%;background:#222;border:0;color:#fff;font-size:24px}
+#gallery{position:fixed;inset:0;background:#000;z-index:10;display:none;flex-direction:column}
+#gallery.on{display:flex}
+#gTop{display:flex;justify-content:space-between;align-items:center;padding:calc(env(safe-area-inset-top) + 8px) 14px 8px}
+#gList{flex:1;overflow:auto;display:grid;grid-template-columns:repeat(3,1fr);gap:3px;padding:3px}
+#gList img{width:100%;aspect-ratio:3/4;object-fit:cover;display:block}
+#viewer{position:fixed;inset:0;background:#000;z-index:20;display:none;flex-direction:column}
+#viewer.on{display:flex}
+#viewer img{flex:1;min-height:0;width:100%;object-fit:contain;-webkit-touch-callout:default;-webkit-user-select:auto;user-select:auto}
+.vbar{display:flex;gap:8px;padding:10px 14px calc(14px + env(safe-area-inset-bottom))}
+.vbar button{flex:1}
+.hint{font-size:12px;color:#aaa;text-align:center;padding:0 14px}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="top">
+    <button class="pill" id="timerBtn">⏱ OFF</button>
+    <button class="pill" id="gridBtn">＃ グリッド</button>
+    <button class="pill" id="resBtn">高画質</button>
+  </div>
+  <div id="stage">
+    <video id="v" playsinline muted autoplay></video>
+    <div id="grid"></div>
+    <div id="flash"></div>
+    <div id="count"></div>
+    <div id="msg"><div id="msgText">カメラを起動しています…</div><button class="pill" id="startBtn">カメラを起動</button></div>
+  </div>
+  <div id="bottom">
+    <button id="thumb" aria-label="撮った写真"><span id="badge">0</span></button>
+    <button id="shutter" aria-label="撮影"></button>
+    <button id="flip" aria-label="カメラ切替">🔄</button>
+  </div>
+</div>
+
+<div id="gallery">
+  <div id="gTop">
+    <button class="pill" id="gClose">← 戻る</button>
+    <button class="pill" id="gShareAll">すべて保存・シェア</button>
+  </div>
+  <p class="hint">撮った写真はアプリを閉じると消えます。必要なものは保存してください。</p>
+  <div id="gList"></div>
+</div>
+
+<div id="viewer">
+  <img id="vImg" alt="">
+  <p class="hint">画像を長押しでも保存できます</p>
+  <div class="vbar">
+    <button class="pill" id="vBack">← 戻る</button>
+    <button class="pill" id="vDel">🗑 削除</button>
+    <button class="pill on" id="vShare">保存・シェア</button>
+  </div>
+</div>
+
+<script>
+'use strict';
+const $=s=>document.querySelector(s);
+const LS={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const st=Object.assign({facing:'environment',timer:0,grid:false,hi:true},LS.get('scam_settings',{}));
+const save=()=>LS.set('scam_settings',st);
+const v=$('#v');
+let stream=null,shots=[],viewIdx=-1,busy=false;
+
+/* ---- カメラ起動 ---- */
+async function startCam(){
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  $('#msg').classList.add('on');$('#msgText').textContent='カメラを起動しています…';
+  const size=st.hi?{width:{ideal:3840},height:{ideal:2160}}:{width:{ideal:1920},height:{ideal:1080}};
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:Object.assign({facingMode:{ideal:st.facing}},size)});
+    v.srcObject=stream;
+    v.classList.toggle('mirror',st.facing==='user');
+    await v.play();
+    $('#msg').classList.remove('on');
+  }catch(err){
+    $('#msgText').textContent='カメラを使えませんでした。\n下のボタンを押して、カメラへのアクセスを許可してください。\n（'+(err.name||err)+'）';
+  }
+}
+$('#startBtn').onclick=startCam;
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden&&(!stream||stream.getVideoTracks().every(t=>t.readyState==='ended')))startCam();
+});
+
+/* ---- 撮影（シャッター音なし：映像フレームを切り出すだけ） ---- */
+function capture(){
+  const w=v.videoWidth,h=v.videoHeight;
+  if(!w||!h)return;
+  const c=document.createElement('canvas');c.width=w;c.height=h;
+  const x=c.getContext('2d');
+  // 画面に見えている範囲（object-fit:cover）に合わせてトリミング
+  const sw=$('#stage').clientWidth,sh=$('#stage').clientHeight;
+  const vr=w/h,sr=sw/sh;
+  let cw=w,ch=h,cx=0,cy=0;
+  if(vr>sr){cw=h*sr;cx=(w-cw)/2}else{ch=w/sr;cy=(h-ch)/2}
+  c.width=Math.round(cw);c.height=Math.round(ch);
+  if(st.facing==='user'){x.translate(c.width,0);x.scale(-1,1)}
+  x.drawImage(v,cx,cy,cw,ch,0,0,c.width,c.height);
+  c.toBlob(b=>{
+    shots.push({blob:b,url:URL.createObjectURL(b),time:new Date()});
+    updateThumb();
+  },'image/jpeg',0.95);
+  const f=$('#flash');f.style.transition='none';f.style.opacity='.7';
+  requestAnimationFrame(()=>{f.style.transition='opacity .25s';f.style.opacity='0'});
+}
+async function shoot(){
+  if(busy)return;busy=true;
+  for(let n=st.timer;n>0;n--){
+    $('#count').textContent=n;
+    await new Promise(r=>setTimeout(r,1000));
+  }
+  $('#count').textContent='';
+  capture();busy=false;
+}
+$('#shutter').onclick=shoot;
+
+/* ---- 設定ボタン ---- */
+const TIMERS=[0,3,5,10];
+function paint(){
+  $('#timerBtn').textContent='⏱ '+(st.timer?st.timer+'秒':'OFF');
+  $('#timerBtn').classList.toggle('on',!!st.timer);
+  $('#gridBtn').classList.toggle('on',st.grid);
+  $('#grid').classList.toggle('on',st.grid);
+  $('#resBtn').textContent=st.hi?'高画質':'標準画質';
+  $('#resBtn').classList.toggle('on',st.hi);
+}
+$('#timerBtn').onclick=()=>{st.timer=TIMERS[(TIMERS.indexOf(st.timer)+1)%TIMERS.length];save();paint()};
+$('#gridBtn').onclick=()=>{st.grid=!st.grid;save();paint()};
+$('#resBtn').onclick=()=>{st.hi=!st.hi;save();paint();startCam()};
+$('#flip').onclick=()=>{st.facing=st.facing==='user'?'environment':'user';save();startCam()};
+
+/* ---- 保存・シェア ---- */
+function fname(s,i){
+  const d=s.time,p=n=>String(n).padStart(2,'0');
+  return 'body_'+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'_'+p(d.getHours())+p(d.getMinutes())+p(d.getSeconds())+(i!=null?'_'+(i+1):'')+'.jpg';
+}
+async function share(list){
+  if(!list.length)return;
+  const files=list.map((s,i)=>new File([s.blob],fname(s,list.length>1?i:null),{type:'image/jpeg'}));
+  if(navigator.canShare&&navigator.canShare({files})){
+    try{await navigator.share({files})}catch(e){}
+  }else{
+    files.forEach((f,i)=>{const a=document.createElement('a');a.href=list[i].url;a.download=f.name;a.click()});
+  }
+}
+
+/* ---- ギャラリー ---- */
+function updateThumb(){
+  const last=shots[shots.length-1];
+  $('#thumb').style.backgroundImage=last?`url(${last.url})`:'none';
+  $('#badge').textContent=shots.length;$('#badge').style.display=shots.length?'block':'none';
+}
+function renderGallery(){
+  $('#gList').innerHTML=shots.map((s,i)=>`<img src="${s.url}" data-i="${i}" alt="">`).join('')||'<p class="hint">まだ写真がありません</p>';
+}
+$('#thumb').onclick=()=>{renderGallery();$('#gallery').classList.add('on')};
+$('#gClose').onclick=()=>$('#gallery').classList.remove('on');
+$('#gShareAll').onclick=()=>share(shots);
+$('#gList').onclick=ev=>{
+  const img=ev.target.closest('img');if(!img)return;
+  viewIdx=+img.dataset.i;$('#vImg').src=shots[viewIdx].url;$('#viewer').classList.add('on');
+};
+$('#vBack').onclick=()=>$('#viewer').classList.remove('on');
+$('#vShare').onclick=()=>share([shots[viewIdx]]);
+$('#vDel').onclick=()=>{
+  if(!confirm('この写真を削除しますか？'))return;
+  URL.revokeObjectURL(shots[viewIdx].url);shots.splice(viewIdx,1);
+  $('#viewer').classList.remove('on');renderGallery();updateThumb();
+};
+window.addEventListener('beforeunload',e=>{if(shots.length){e.preventDefault();e.returnValue=''}});
+
+/* ---- ホーム画面アイコン ---- */
+(function(){
+  try{
+    const c=document.createElement('canvas');c.width=c.height=180;const x=c.getContext('2d');
+    x.fillStyle='#111';x.fillRect(0,0,180,180);
+    x.strokeStyle='#fff';x.lineWidth=10;x.beginPath();x.arc(90,92,40,0,Math.PI*2);x.stroke();
+    x.fillStyle='#e53935';x.beginPath();x.arc(90,92,22,0,Math.PI*2);x.fill();
+    x.fillStyle='#fff';x.font='bold 22px sans-serif';x.textAlign='center';x.fillText('SILENT',90,160);
+    $('#touchIcon').href=c.toDataURL('image/png');
+  }catch(e){}
+})();
+
+paint();updateThumb();startCam();
+</script>
+</body>
+</html>
