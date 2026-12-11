@@ -14,8 +14,8 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
 html,body{margin:0;height:100%;background:#000;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic",sans-serif;overflow:hidden}
 #wrap{position:fixed;inset:0;display:flex;flex-direction:column}
-#top{display:flex;justify-content:space-between;align-items:center;padding:calc(env(safe-area-inset-top) + 8px) 14px 8px;gap:8px}
-.pill{background:#222;border:0;color:#fff;border-radius:18px;padding:8px 12px;font-size:14px;font-weight:600}
+#top{display:flex;justify-content:space-between;align-items:center;padding:calc(env(safe-area-inset-top) + 8px) 10px 8px;gap:6px}
+.pill{background:#222;border:0;color:#fff;border-radius:18px;padding:8px 10px;font-size:13px;font-weight:600}
 .pill.on{background:#ffd54f;color:#000}
 #stage{position:relative;flex:1;overflow:hidden;background:#000}
 video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
@@ -52,6 +52,7 @@ video.mirror{transform:scaleX(-1)}
   <div id="top">
     <button class="pill" id="timerBtn">⏱ OFF</button>
     <button class="pill" id="gridBtn">＃ グリッド</button>
+    <button class="pill" id="bestBtn">✨ ベスト</button>
     <button class="pill" id="resBtn">高画質</button>
   </div>
   <div id="stage">
@@ -91,8 +92,8 @@ video.mirror{transform:scaleX(-1)}
 'use strict';
 const $=s=>document.querySelector(s);
 const LS={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
-const st=Object.assign({facing:'environment',timer:0,grid:false,hi:true},LS.get('scam_settings',{}));
-const save=()=>LS.set('scam_settings',st);
+const st=Object.assign({facing:'environment',timer:0,grid:false,hi:true,best:true},LS.get('scam_settings',{}));
+const saveSt=()=>LS.set('scam_settings',st);
 const v=$('#v');
 let stream=null,shots=[],viewIdx=-1,busy=false;
 
@@ -117,19 +118,42 @@ document.addEventListener('visibilitychange',()=>{
 });
 
 /* ---- 撮影（シャッター音なし：映像フレームを切り出すだけ） ---- */
-function capture(){
+// 画面に見えている範囲（object-fit:cover）に合わせたトリミング範囲
+function cropRect(){
   const w=v.videoWidth,h=v.videoHeight;
-  if(!w||!h)return;
-  const c=document.createElement('canvas');c.width=w;c.height=h;
-  const x=c.getContext('2d');
-  // 画面に見えている範囲（object-fit:cover）に合わせてトリミング
   const sw=$('#stage').clientWidth,sh=$('#stage').clientHeight;
   const vr=w/h,sr=sw/sh;
   let cw=w,ch=h,cx=0,cy=0;
   if(vr>sr){cw=h*sr;cx=(w-cw)/2}else{ch=w/sr;cy=(h-ch)/2}
-  c.width=Math.round(cw);c.height=Math.round(ch);
+  return {cx,cy,cw,ch};
+}
+function drawTo(c,r){
+  const x=c.getContext('2d');
+  x.save();
   if(st.facing==='user'){x.translate(c.width,0);x.scale(-1,1)}
-  x.drawImage(v,cx,cy,cw,ch,0,0,c.width,c.height);
+  x.drawImage(v,r.cx,r.cy,r.cw,r.ch,0,0,c.width,c.height);
+  x.restore();
+}
+// くっきり度（ラプラシアンの分散）：大きいほどブレが少ない
+const small=document.createElement('canvas');
+function sharpness(r){
+  const W=320,H=Math.max(1,Math.round(W*r.ch/r.cw));
+  small.width=W;small.height=H;
+  const x=small.getContext('2d',{willReadFrequently:true});
+  x.drawImage(v,r.cx,r.cy,r.cw,r.ch,0,0,W,H);
+  const d=x.getImageData(0,0,W,H).data;
+  const g=new Float32Array(W*H);
+  for(let i=0,j=0;i<g.length;i++,j+=4)g[i]=d[j]*0.299+d[j+1]*0.587+d[j+2]*0.114;
+  let sum=0,sum2=0,n=0;
+  for(let yy=1;yy<H-1;yy++)for(let xx=1;xx<W-1;xx++){
+    const i=yy*W+xx;
+    const l=4*g[i]-g[i-1]-g[i+1]-g[i-W]-g[i+W];
+    sum+=l;sum2+=l*l;n++;
+  }
+  const m=sum/n;return sum2/n-m*m;
+}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function save(c){
   c.toBlob(b=>{
     shots.push({blob:b,url:URL.createObjectURL(b),time:new Date()});
     updateThumb();
@@ -137,14 +161,32 @@ function capture(){
   const f=$('#flash');f.style.transition='none';f.style.opacity='.7';
   requestAnimationFrame(()=>{f.style.transition='opacity .25s';f.style.opacity='0'});
 }
+async function capture(){
+  if(!v.videoWidth||!v.videoHeight)return;
+  const r=cropRect();
+  const c=document.createElement('canvas');c.width=Math.round(r.cw);c.height=Math.round(r.ch);
+  if(!st.best){drawTo(c,r);save(c);return}
+  // ベストショット：約1秒で10枚チェックし、一番くっきりした1枚を残す
+  $('#count').style.fontSize='34px';$('#count').textContent='そのまま…';
+  let bestScore=-1;
+  for(let k=0;k<10;k++){
+    const sc=sharpness(r);
+    if(sc>bestScore){bestScore=sc;drawTo(c,r)}
+    await sleep(90);
+  }
+  $('#count').textContent='';$('#count').style.fontSize='';
+  save(c);
+}
 async function shoot(){
   if(busy)return;busy=true;
-  for(let n=st.timer;n>0;n--){
-    $('#count').textContent=n;
-    await new Promise(r=>setTimeout(r,1000));
-  }
-  $('#count').textContent='';
-  capture();busy=false;
+  try{
+    for(let n=st.timer;n>0;n--){
+      $('#count').textContent=n;
+      await sleep(1000);
+    }
+    $('#count').textContent='';
+    await capture();
+  }finally{busy=false}
 }
 $('#shutter').onclick=shoot;
 
@@ -156,12 +198,14 @@ function paint(){
   $('#gridBtn').classList.toggle('on',st.grid);
   $('#grid').classList.toggle('on',st.grid);
   $('#resBtn').textContent=st.hi?'高画質':'標準画質';
+  $('#bestBtn').classList.toggle('on',st.best);
   $('#resBtn').classList.toggle('on',st.hi);
 }
-$('#timerBtn').onclick=()=>{st.timer=TIMERS[(TIMERS.indexOf(st.timer)+1)%TIMERS.length];save();paint()};
-$('#gridBtn').onclick=()=>{st.grid=!st.grid;save();paint()};
-$('#resBtn').onclick=()=>{st.hi=!st.hi;save();paint();startCam()};
-$('#flip').onclick=()=>{st.facing=st.facing==='user'?'environment':'user';save();startCam()};
+$('#timerBtn').onclick=()=>{st.timer=TIMERS[(TIMERS.indexOf(st.timer)+1)%TIMERS.length];saveSt();paint()};
+$('#gridBtn').onclick=()=>{st.grid=!st.grid;saveSt();paint()};
+$('#bestBtn').onclick=()=>{st.best=!st.best;saveSt();paint()};
+$('#resBtn').onclick=()=>{st.hi=!st.hi;saveSt();paint();startCam()};
+$('#flip').onclick=()=>{st.facing=st.facing==='user'?'environment':'user';saveSt();startCam()};
 
 /* ---- 保存・シェア ---- */
 function fname(s,i){
